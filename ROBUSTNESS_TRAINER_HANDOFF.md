@@ -4,11 +4,11 @@ Run commands from the repository root on Windows. Both laptops need the same mer
 
 ## Use the shared branch
 
-Priyansh can use the following commands for a **new** branch in an existing clone with a clean working tree. If already working on a personal branch, fetch and merge `origin/feat/darshil-robustness` into that branch instead.
+Priyansh can use the following commands for a **new** branch in an existing clone with a clean working tree. If already working on a personal branch, fetch and merge `origin/main` into that branch instead.
 
 ```powershell
 git fetch origin
-git switch --no-track -c feat/priyansh-robustness origin/feat/darshil-robustness
+git switch --no-track -c feat/priyansh-robustness origin/main
 ```
 
 Both laptops need a local CUDA-enabled PyTorch environment with the project dependencies, and CIFAR-10 extracted at `data/cifar-10-batches-py`. Use the same source order and seed. Generate the split locally with `.\.venv\Scripts\python.exe -m thriftnas.data.robustness`. The split file is ignored by Git.
