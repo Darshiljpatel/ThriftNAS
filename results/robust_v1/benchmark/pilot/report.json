@@ -1,0 +1,80 @@
+{
+  "checkpoint": "results/robust_v1/blur_a/balanced.pt",
+  "sha256": "47451ca52508755ca2f216d4892b9abe9cc9f5b70f7d97298a77c0e3d86cec41",
+  "baseline_weights_sha256": "3dcde1057969e8100c9889cf14f943b1bf4a10713879880b2bfc4a44fa19f685",
+  "policies": {
+    "single": {
+      "threshold": 0.4,
+      "low": 0.0,
+      "band": 0.0
+    },
+    "always": {
+      "threshold": 0.4,
+      "low": 0.0,
+      "band": 0.0
+    },
+    "adaptive": {
+      "threshold": 0.35,
+      "low": 0.3,
+      "band": 0.05
+    }
+  },
+  "results": {
+    "single": {
+      "blur": 0.73,
+      "blurred_pair": 0.09,
+      "clean": 0.88,
+      "solid": 0.175,
+      "transparent": 0.185,
+      "pair": 0.15,
+      "exact": 0.412,
+      "extra": 0.1225,
+      "clean_top1": 0.955,
+      "abstain": 0.108,
+      "retry_rate": 0.0,
+      "mean_ms": 46.000818999999865,
+      "median_ms": 43.25160000001915,
+      "p95_ms": 62.049515000001065,
+      "savings_vs_always": 0.622413836309972
+    },
+    "always": {
+      "blur": 0.695,
+      "blurred_pair": 0.11,
+      "clean": 0.865,
+      "solid": 0.235,
+      "transparent": 0.21,
+      "pair": 0.185,
+      "exact": 0.423,
+      "extra": 0.15,
+      "clean_top1": 0.95,
+      "abstain": 0.11,
+      "retry_rate": 1.0,
+      "mean_ms": 121.8286669999999,
+      "median_ms": 118.8506000000018,
+      "p95_ms": 153.9205499999923,
+      "savings_vs_always": 0.0
+    },
+    "adaptive": {
+      "blur": 0.735,
+      "blurred_pair": 0.1,
+      "clean": 0.83,
+      "solid": 0.2,
+      "transparent": 0.205,
+      "pair": 0.16833333333333333,
+      "exact": 0.414,
+      "extra": 0.17,
+      "clean_top1": 0.955,
+      "abstain": 0.104,
+      "retry_rate": 0.237,
+      "mean_ms": 64.51035300000069,
+      "median_ms": 47.118100000005825,
+      "p95_ms": 131.55722500000024,
+      "savings_vs_always": 0.47048297754090385
+    }
+  },
+  "default": "single",
+  "original_clean_top1": 0.98,
+  "timed": 500,
+  "calibration_count": 4000,
+  "comparison_count": 1000
+}

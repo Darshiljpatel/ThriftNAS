@@ -1,0 +1,43 @@
+balanced_mix:
+  blur: 25
+  blurred_pair: 10
+  clean: 30
+  solid: 20
+  transparent: 15
+batch_size: 32
+compositor: external
+data_root: data
+dev_mix:
+  blur: 20
+  blurred_pair: 20
+  clean: 20
+  solid: 20
+  transparent: 20
+dev_threshold: 0.5
+initial_checkpoint: results/robust_v1/shared/initial.pt
+num_workers: 2
+output_dir: results/robust_v1/blur_a
+pin_memory: true
+run_name: blur_a
+seed: 42
+specialized_mix:
+  blur: 40
+  blurred_pair: 10
+  clean: 30
+  solid: 10
+  transparent: 10
+split_path: data/robust_v1/split_ids.json
+training:
+  accumulation_steps: 1
+  amp: true
+  backbone_lr: 0.0001
+  balanced_epochs: 2
+  device: cuda
+  drop_path: 0.0
+  head_epochs: 1
+  head_lr: 0.001
+  optimizer: AdamW
+  single_loss_weight: 0.5
+  specialized_epochs: 4
+  unfreeze_last_cells: 2
+  weight_decay: 0.0001

@@ -146,6 +146,14 @@ def restore_rng(state):
     np.random.set_state(state["numpy"])
 
 
+def pair_score(rows):
+    """Exact match across all paired dev images, weighted by sample count."""
+    pairs = [r for r in rows if r["condition"] not in ("clean", "blur")]
+    return sum(round(r["count"] * r["exact_match"]) for r in pairs) / sum(
+        r["count"] for r in pairs
+    )
+
+
 def fit(model, train, dev, config, output, identity, *, resume=False):
     """Resume at the next complete epoch. Store both end-of-phase snapshots."""
     settings = config["training"]
@@ -175,6 +183,11 @@ def fit(model, train, dev, config, output, identity, *, resume=False):
         print(f"Restored {len(history)} completed epochs.")
 
     epochs = sum(settings[k + "_epochs"] for k in ("head", "specialized", "balanced"))
+    patience = settings.get("patience", 0)
+    best = max(history, key=lambda r: r["pair_score"], default=None) if patience else None
+    if best and len(history) - best["epoch"] >= patience:
+        print("Early stopping already reached. Use best.pt.")
+        return
     for epoch in range(len(history), epochs):
         phase = phase_for(epoch, settings)
         print(f"Epoch {epoch + 1}/{epochs} ({phase})", flush=True)
@@ -187,6 +200,14 @@ def fit(model, train, dev, config, output, identity, *, resume=False):
         print("Dev exact match:", {r["condition"]: round(r["exact_match"], 3) for r in rows})
         snapshot = {**tag, "model_state": model.state_dict(), "identity": identity,
                     "config": config}
+        if patience:
+            score = pair_score(rows)
+            history[-1]["pair_score"] = score
+            if best is None or score > best["pair_score"]:
+                best = history[-1]
+                atomic_save(snapshot, output / "best.pt")
+            print(f"Pair exact match {score:.2%}, best {best['pair_score']:.2%} "
+                  f"at epoch {best['epoch']}", flush=True)
         if epoch + 1 == epochs or phase_for(epoch + 1, settings) != phase:
             if phase != "head":
                 atomic_save(snapshot, output / f"{phase}.pt")
@@ -195,3 +216,6 @@ def fit(model, train, dev, config, output, identity, *, resume=False):
                      "history": history, "metrics": metrics}, checkpoint)
         write_csv(output / "history.csv", history)
         write_csv(output / "dev_metrics.csv", metrics)
+        if patience and epoch + 1 - best["epoch"] >= patience:
+            print(f"Early stop after {patience} epochs without improvement. Use best.pt.")
+            break

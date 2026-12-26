@@ -1,33 +1,67 @@
 # ThriftNAS | Dual-GPU implementation checklist
 
-**26 December 2026 · Steps 1–4 complete · Step 5 pending**
+**Darshil · Steps 1–4 and the seven-epoch run are complete. Steps 6–7 have a working development implementation. Final model selection is pending.**
 
 The [shared implementation at a70d14a](https://github.com/Darshiljpatel/ThriftNAS/commit/a70d14ad36d940003e9bcd31434e17be74958236) is the starting point for both candidates. Use `origin/main` as the base for personal branches and record the Git commit used for each run.
 
-**Current evidence** — The shared checkpoint contains the trained λ = 0.01 backbone and a newly initialized presence head. Only `shared/initial.pt` is present under `results/robust_v1/` in this checkout. No candidate training results have been verified. Priyansh’s local progress must be confirmed on his laptop.
+**Current evidence** — The seven-epoch `blur_a` run produced both phase snapshots. Epoch 7 recovered 10.9% of development pairs at threshold 0.5. The separate four-cell refinement reached 13.1% at epoch 3. Epoch 7 tied that score and triggered early stopping. Keep refinement separate from the original A/B comparison. Priyansh’s local results have not been verified here.
+
+### Refined checkpoint benchmark
+
+The local report at `results/robust_v1/benchmark/report.json` uses a frozen copy of refinement epoch 3. The following results use calibrated thresholds and 600 pairs from the comparison subset. The earlier 13.1% used all 3,000 development pairs and a fixed threshold. Do not compare the two figures directly.
+
+| Policy | Threshold | Pairs correct | Blur exact match | Extra labels on singles | Mean CPU |
+|---|---:|---:|---:|---:|---:|
+| One view | 0.55 | 69/600 | 80.5% | 5.25% | 47.29 ms |
+| Always three | 0.60 | 61/600 | 77.5% | 3.75% | 125.31 ms |
+| Adaptive | 0.55 | 74/600 | 82.0% | 3.75% | 61.95 ms |
+
+Adaptive requested extra views for 17.6% of inputs. The pair gain of 0.83 percentage points missed the two-point goal. Clean top-1 was 95% for one view and 94% for adaptive, below the 96% minimum from the original model’s 98%. Keep one view as a development fallback. No policy qualified for release. Timing overlapped with other work on the laptop and should be repeated under idle conditions.
 
 ## Finished and available to both teammates
 
 - [x] **1 · Data and blur.** Gaussian and motion blur, repeatable severity, ten-class presence labels and a seed-42 split of 45,000 adaptation and 5,000 development images. Generate split IDs locally on each laptop.
 - [x] **2 · Mixed data pipeline.** Both candidate recipes, same-split pairing, transparent blends, synthetic opaque overlaps, blurred pairs and a shared balanced finish.
-- [x] **3 · Training code.** CUDA, AMP, gradient accumulation, staged unfreezing, auxiliary loss on singles, checkpoint recovery and per-condition CSV logging implemented. End-to-end training, memory use and recovery during an actual run remain unverified.
+- [x] **3 · Training code.** CUDA, AMP, gradient accumulation, staged unfreezing, auxiliary loss on singles, checkpoint recovery and per-condition CSV logging implemented. Darshil completed the seven-epoch recipe and resumed refinement from epoch 3.
 - [x] **4 · Shared model and integration.** Feature extraction, multi-label head, strict loader, shared starting checkpoint and both GPU configurations are in Git. Neither teammate needs to recreate these files.
 
-**Verified on Darshil’s laptop** — 36 robustness tests passed. Both configurations passed readiness checks and inference on 32 images each on the RTX 3050. Original classifier outputs matched. No weight updates were performed. Synthetic opaque examples use elliptical masks. Evaluate real occlusion separately.
+**Initial integration** — 36 robustness tests passed. Both configurations passed inference on 32 images each on the RTX 3050. Original classifier outputs matched. Synthetic opaque examples use elliptical masks. Evaluate real occlusion separately.
 
 ## Next actions by owner
 
 | Step | Darshil · GPU A | Priyansh · GPU B |
 |---|---|---|
-| 5 · Training | Run the blur-focused recipe and check clean accuracy, blur recovery and extra labels. | Run the overlap-focused recipe and check exact pair match, missed second labels and false positives. |
-| 6 · Inference and explanations | Build threshold calibration and selective two-crop retries in `thriftnas/utils/robust_inference.py`. | Build per-class Grad-CAM in `thriftnas/utils/gradcam.py` and the evaluation harness in `scripts/evaluate_robust.py`. |
-| 7 · Demo and performance | Benchmark one pass, three views and selective retries in `scripts/benchmark_robust.py`. Supply `thriftnas/utils/robust_dashboard.py`. | Integrate the upload, blur and overlap simulator, heatmaps and dashboard into `app.py`. Keep existing tabs intact. |
+| 5 · Training | Share candidate A checkpoints and logs. | Run the overlap-focused recipe and check exact pair match, missed second labels and false positives. |
+| 6 · Inference and explanations | Recalibrate the selected checkpoint after comparison. | Build per-class Grad-CAM in `thriftnas/utils/gradcam.py` and the evaluation harness in `scripts/evaluate_robust.py`. |
+| 7 · Demo and performance | Repeat CPU timings on an idle presentation laptop. | Embed the dashboard and heatmaps in `app.py`. Keep existing tabs intact. |
 
 ### Darshil checklist
 
-- [ ] Run candidate A and share both snapshots, logs and run identity from `results/robust_v1/blur_a/`.
-- [ ] Implement adaptive inference and tests. Give Priyansh one function returning labels, scores, status, view count and latency.
-- [ ] Measure CPU latency and retry rate on the presentation laptop. Report actual savings or overhead.
+- [x] Run candidate A. Both phase snapshots, logs and run identity are in `results/robust_v1/blur_a/`.
+- [x] Implement and test adaptive inference, single-view and always-three-view policies.
+- [x] Build the CPU benchmark, plot and standalone Gradio dashboard.
+- [ ] Share artifacts, compare against candidate B and repeat timings with other compute jobs stopped.
+
+### Run the dashboard
+
+Use a separate PowerShell terminal in the repository. The dashboard reads the checkpoint recorded in `results/robust_v1/benchmark/report.json`. It verifies the file checksum and uses CPU inference. It does not update the model.
+
+```powershell
+.\.venv\Scripts\python.exe -m thriftnas.utils.robust_dashboard
+```
+
+Open `http://127.0.0.1:7861`. If the optional UI dependencies are missing, install the project with `pip install -e ".[dashboard]"`.
+
+**Priyansh integration** — Inside a Gradio tab, call `build_dashboard()` from `thriftnas.utils.robust_dashboard`. Alternatively call `predict_robust(pil_image, policy="adaptive")` from `thriftnas.utils.robust_inference`. The result includes `labels`, `scores`, `status`, `views`, `policy` and `latency_ms`. Empty labels mean uncertain or ambiguous. Pass only the rendered image. The dashboard needs the report and its exact referenced checkpoint.
+
+**Benchmarking** — For a new candidate use a stable checkpoint and its own output directory. Example for the completed seven-epoch run:
+
+```powershell
+.\.venv\Scripts\python.exe -m scripts.benchmark_robust --checkpoint results/robust_v1/blur_a/balanced.pt --out results/robust_v1/benchmark_a
+.\.venv\Scripts\python.exe -m thriftnas.utils.robust_dashboard --report results/robust_v1/benchmark_a/report.json
+```
+
+The benchmark separates the 5,000 development source IDs into 4,000 calibration and 1,000 comparison IDs before composing images. Earlier checkpoint selection used the development set, so these are exploratory metrics. Use the official test split only for the final frozen model. The CPU comparison repeats each policy on the same 500 inputs after 20 warmups, with no cached predictions. The adaptive policy must beat single-view pair exact match by at least two percentage points within 1.5× mean time, stay within two points of original clean top-1 and keep extra labels at or below 5%. A single-view fallback can also miss quality targets.
 
 ### Priyansh’s assigned work already completed by Darshil
 

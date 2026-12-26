@@ -19,6 +19,7 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
+dashboard = ["gradio>=6,<7"]
 dev = [
     "pytest>=8.0",
     "pytest-cov",

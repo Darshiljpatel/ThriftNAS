@@ -17,8 +17,10 @@ def validate(config):
     settings = config["training"]
     if settings["optimizer"] != "AdamW" or settings["device"] != "cuda":
         raise ValueError("The shared recipe requires AdamW and CUDA")
-    for key in ("head_epochs", "specialized_epochs", "balanced_epochs",
-                "accumulation_steps", "unfreeze_last_cells"):
+    for key in ("head_epochs", "balanced_epochs"):
+        if type(settings[key]) is not int or settings[key] < 0:
+            raise ValueError(f"{key} must be a nonnegative integer")
+    for key in ("specialized_epochs", "accumulation_steps", "unfreeze_last_cells"):
         if type(settings[key]) is not int or settings[key] < 1:
             raise ValueError(f"{key} must be a positive integer")
     if not 0 < config["dev_threshold"] < 1:

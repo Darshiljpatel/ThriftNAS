@@ -134,7 +134,9 @@ class RobustDataset(Dataset):
         training = self.config["training"]
         boundary = training["head_epochs"] + training["specialized_epochs"]
         phase = "specialized" if epoch < boundary else "balanced"
-        if self.split == "dev":
+        if self.split == "train":
+            epoch += training.get("epoch_offset", 0)
+        else:
             phase, epoch = "dev", 0
         self.key = f"{self.config['seed']}:{self.split}:{epoch}"
         rng = random.Random(self.key)

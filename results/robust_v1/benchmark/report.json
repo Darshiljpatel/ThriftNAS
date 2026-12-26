@@ -1,0 +1,85 @@
+{
+  "checkpoint": "results/robust_v1/benchmark/refined_snapshot.pt",
+  "sha256": "2527c88b54b342d450cad1ee66e3d2021c45e36d31d32d3d5ddca01c64ace35b",
+  "baseline_weights_sha256": "3dcde1057969e8100c9889cf14f943b1bf4a10713879880b2bfc4a44fa19f685",
+  "policies": {
+    "single": {
+      "threshold": 0.55,
+      "low": 0.0,
+      "band": 0.0
+    },
+    "always": {
+      "threshold": 0.6,
+      "low": 0.0,
+      "band": 0.0
+    },
+    "adaptive": {
+      "threshold": 0.55,
+      "low": 0.15,
+      "band": 0.1
+    }
+  },
+  "results": {
+    "single": {
+      "blur": 0.805,
+      "blurred_pair": 0.065,
+      "clean": 0.91,
+      "solid": 0.14,
+      "transparent": 0.14,
+      "pair": 0.115,
+      "exact": 0.412,
+      "extra": 0.0525,
+      "clean_top1": 0.95,
+      "abstain": 0.103,
+      "retry_rate": 0.0,
+      "mean_ms": 47.293487600004035,
+      "median_ms": 41.94069999999783,
+      "p95_ms": 75.90981500003974,
+      "savings_vs_always": 0.622573025245546
+    },
+    "always": {
+      "blur": 0.775,
+      "blurred_pair": 0.05,
+      "clean": 0.905,
+      "solid": 0.15,
+      "transparent": 0.105,
+      "pair": 0.10166666666666667,
+      "exact": 0.397,
+      "extra": 0.0375,
+      "clean_top1": 0.945,
+      "abstain": 0.141,
+      "retry_rate": 1.0,
+      "mean_ms": 125.30500139999845,
+      "median_ms": 115.77994999998964,
+      "p95_ms": 171.6038750000109,
+      "savings_vs_always": 0.0
+    },
+    "adaptive": {
+      "blur": 0.82,
+      "blurred_pair": 0.065,
+      "clean": 0.915,
+      "solid": 0.165,
+      "transparent": 0.14,
+      "pair": 0.12333333333333334,
+      "exact": 0.421,
+      "extra": 0.0375,
+      "clean_top1": 0.94,
+      "abstain": 0.099,
+      "retry_rate": 0.176,
+      "mean_ms": 61.949922799998156,
+      "median_ms": 45.21594999999934,
+      "p95_ms": 129.34957500002034,
+      "savings_vs_always": 0.5056069421982472
+    }
+  },
+  "default": "single",
+  "original_clean_top1": 0.98,
+  "timed": 500,
+  "meets_guardrails": {
+    "single": false,
+    "always": false,
+    "adaptive": false
+  },
+  "calibration_count": 4000,
+  "comparison_count": 1000
+}
