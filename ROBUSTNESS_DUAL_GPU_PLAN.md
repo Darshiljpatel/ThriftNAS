@@ -29,6 +29,17 @@ The [shared implementation at a70d14a](https://github.com/Darshiljpatel/ThriftNA
 - [ ] Implement adaptive inference and tests. Give Priyansh one function returning labels, scores, status, view count and latency.
 - [ ] Measure CPU latency and retry rate on the presentation laptop. Report actual savings or overhead.
 
+### Priyansh’s assigned work already completed by Darshil
+
+- [x] `thriftnas/models/robust_net.py` — Added the multi-label classification head and shared model loader.
+- [x] `thriftnas/models/retrain_net.py` — Exposed shared features while preserving the original classifier’s outputs.
+- [x] `thriftnas/data/overlap.py` — Implemented transparent blends and synthetic solid overlaps using elliptical masks.
+- [x] `configs/robust_overlap.yaml` — Configured Priyansh’s overlap-focused candidate B.
+- [x] `results/robust_v1/shared/initial.pt` — Saved the trained backbone and newly initialized presence head for both teammates.
+- [x] Verified GPU inference for both configurations on Darshil’s laptop. All 36 robustness tests passed.
+
+**Priyansh can reuse these files from `main`.** Verify the setup on your laptop before starting candidate B training. Use the shared checkpoint without regenerating it.
+
 ### Priyansh checklist
 
 - [ ] Start a personal branch from the shared implementation. See [setup and existing-branch instructions](ROBUSTNESS_TRAINER_HANDOFF.md).
