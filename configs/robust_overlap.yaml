@@ -1,0 +1,4 @@
+base: robustness.yaml
+run_name: overlap_b
+output_dir: results/robust_v1/overlap_b
+specialized_mix: {clean: 30, blur: 10, transparent: 20, solid: 30, blurred_pair: 10}

@@ -1,0 +1,197 @@
+"""CUDA fine-tuning of a shared ThriftNAS backbone and multi-label head."""
+
+import csv
+import random
+import time
+from itertools import islice
+
+import numpy as np
+import torch
+import torch.nn.functional as F
+
+
+def phase_for(epoch, training):
+    """Map a zero-based epoch to the shared 1 + 4 + 2 schedule."""
+    for phase in ("head", "specialized", "balanced"):
+        count = training[phase + "_epochs"]
+        if 0 <= epoch < count:
+            return phase
+        epoch -= count
+    raise ValueError("Epoch outside configured schedule")
+
+
+def set_phase(model, phase, training):
+    """Keep the original classifier fixed while allowing its loss to reach cells."""
+    model.train()
+    model.backbone.eval().requires_grad_(False)
+    model.backbone.drop_path_prob = training["drop_path"]
+    model.presence_head.train().requires_grad_(True)
+    if phase != "head":
+        for cell in model.backbone.cells[-training["unfreeze_last_cells"]:]:
+            cell.train().requires_grad_(True)
+
+
+def mixed_loss(presence, original, targets, *, weight, samples, singles):
+    """Denominators cover the whole accumulation window, including short tails."""
+    if presence.shape != targets.shape or original.shape != targets.shape:
+        raise ValueError("Both model outputs must match targets [batch, 10]")
+    loss = F.binary_cross_entropy_with_logits(
+        presence, targets, reduction="sum"
+    ) / (samples * targets.size(1))
+    if singles:
+        mask = targets.sum(1) == 1
+        ce = F.cross_entropy(original, targets.argmax(1), reduction="none")
+        loss = loss + weight * (ce * mask).sum() / singles
+    return loss
+
+
+def condition_metrics(scores, targets, conditions, threshold):
+    """Exact set match counts abstentions and extra predictions as misses."""
+    truth = targets.bool()
+    selected = scores >= threshold
+    single = truth.sum(1) == 1
+    correct = (selected == truth).all(1)
+    top1 = scores.argmax(1) == targets.argmax(1)
+    extra = selected.sum(1) > 1
+    rows = []
+    for name in sorted(set(conditions)):
+        group = torch.tensor([c == name for c in conditions])
+        one = group & single
+        rows.append({
+            "condition": name, "count": int(group.sum()),
+            "exact_match": correct[group].float().mean().item(),
+            "single_top1": top1[one].float().mean().item() if one.any() else None,
+            "extra_label_rate": extra[one].float().mean().item() if one.any() else None,
+        })
+    return rows
+
+
+@torch.inference_mode()
+def evaluate(model, loader, threshold):
+    model.eval()
+    predictions, labels, groups = [], [], []
+    for batch in loader:
+        presence, _ = model(batch["image"].cuda(non_blocking=True))
+        predictions.append(presence.sigmoid().cpu())
+        labels.append(batch["target"])
+        for condition, mode in zip(batch["condition"], batch["mode"]):
+            if condition == "blurred_pair":
+                groups.append("blurred_" + mode)
+            else:
+                groups.append(mode)
+    return condition_metrics(torch.cat(predictions), torch.cat(labels), groups, threshold)
+
+
+def train_epoch(model, loader, optimizer, scaler, settings):
+    iterator = iter(loader)
+    total = torch.zeros((), device="cuda")
+    seen = updates = 0
+    start = time.perf_counter()
+    torch.cuda.reset_peak_memory_stats()
+    while batches := list(islice(iterator, settings["accumulation_steps"])):
+        samples = sum(len(b["target"]) for b in batches)
+        singles = sum(int((b["target"].sum(1) == 1).sum()) for b in batches)
+        optimizer.zero_grad(set_to_none=True)
+        for batch in batches:
+            images = batch["image"].cuda(non_blocking=True)
+            targets = batch["target"].cuda(non_blocking=True)
+            with torch.autocast("cuda", enabled=settings["amp"]):
+                presence, original = model(images)
+                loss = mixed_loss(presence, original, targets,
+                                  weight=settings["single_loss_weight"],
+                                  samples=samples, singles=singles)
+            scaler.scale(loss).backward()
+            total += loss.detach() * samples
+        scaler.step(optimizer)
+        scaler.update()
+        seen += samples
+        updates += 1
+        if updates % 100 == 0:
+            print(f"  {seen}/{len(loader.dataset)} images, loss={total.item()/seen:.4f}, "
+                  f"{(time.perf_counter()-start)*100/updates:.1f}s/100 steps", flush=True)
+    loss_value = total.item() / seen
+    if not np.isfinite(loss_value):
+        raise FloatingPointError("Non-finite epoch loss. Last successful checkpoint preserved.")
+    return {"train_loss": loss_value, "steps": updates,
+            "seconds": time.perf_counter() - start,
+            "peak_gpu_mib": torch.cuda.max_memory_allocated() / 2**20}
+
+
+def atomic_save(state, path):
+    tmp = path.with_suffix(".pt.tmp")
+    torch.save(state, tmp)
+    tmp.replace(path)
+
+
+def write_csv(path, rows):
+    tmp = path.with_suffix(".csv.tmp")
+    with tmp.open("w", newline="", encoding="utf-8") as stream:
+        writer = csv.DictWriter(stream, fieldnames=list(rows[0]))
+        writer.writeheader()
+        writer.writerows(rows)
+    tmp.replace(path)
+
+
+def rng_state():
+    name, keys, pos, has_gauss, cached = np.random.get_state()
+    return {"python": random.getstate(), "torch": torch.get_rng_state(),
+            "cuda": torch.cuda.get_rng_state(),
+            "numpy": (name, keys.tolist(), pos, has_gauss, cached)}
+
+
+def restore_rng(state):
+    random.setstate(state["python"])
+    torch.set_rng_state(state["torch"])
+    torch.cuda.set_rng_state(state["cuda"])
+    np.random.set_state(state["numpy"])
+
+
+def fit(model, train, dev, config, output, identity, *, resume=False):
+    """Resume at the next complete epoch. Store both end-of-phase snapshots."""
+    settings = config["training"]
+    n = settings["unfreeze_last_cells"]
+    if not 1 <= n <= len(model.backbone.cells):
+        raise ValueError("Invalid number of backbone cells to unfreeze")
+    # Register both groups once so optimizer state survives the phase transition.
+    optimizer = torch.optim.AdamW([
+        {"params": model.presence_head.parameters(), "lr": settings["head_lr"]},
+        {"params": model.backbone.cells[-n:].parameters(), "lr": settings["backbone_lr"]},
+    ], weight_decay=settings["weight_decay"])
+    scaler = torch.amp.GradScaler("cuda", enabled=settings["amp"])
+    checkpoint = output / "checkpoint.pt"
+    history, metrics = [], []
+    if resume:
+        state = torch.load(checkpoint, map_location="cpu", weights_only=True)
+        if state["identity"] != identity or state["config"] != config:
+            raise ValueError("Config, split or initial checkpoint changed. Use a new run.")
+        model.load_state_dict(state["model_state"], strict=True)
+        optimizer.load_state_dict(state["optimizer"])
+        scaler.load_state_dict(state["scaler"])
+        history, metrics = state["history"], state["metrics"]
+        restore_rng(state["rng"])
+        del state
+        write_csv(output / "history.csv", history)
+        write_csv(output / "dev_metrics.csv", metrics)
+        print(f"Restored {len(history)} completed epochs.")
+
+    epochs = sum(settings[k + "_epochs"] for k in ("head", "specialized", "balanced"))
+    for epoch in range(len(history), epochs):
+        phase = phase_for(epoch, settings)
+        print(f"Epoch {epoch + 1}/{epochs} ({phase})", flush=True)
+        train.dataset.set_epoch(epoch)
+        set_phase(model, phase, settings)
+        tag = {"epoch": epoch + 1, "phase": phase}
+        history.append({**tag, **train_epoch(model, train, optimizer, scaler, settings)})
+        rows = evaluate(model, dev, config["dev_threshold"])
+        metrics.extend({**tag, **row} for row in rows)
+        print("Dev exact match:", {r["condition"]: round(r["exact_match"], 3) for r in rows})
+        snapshot = {**tag, "model_state": model.state_dict(), "identity": identity,
+                    "config": config}
+        if epoch + 1 == epochs or phase_for(epoch + 1, settings) != phase:
+            if phase != "head":
+                atomic_save(snapshot, output / f"{phase}.pt")
+        atomic_save({**snapshot, "optimizer": optimizer.state_dict(),
+                     "scaler": scaler.state_dict(), "rng": rng_state(),
+                     "history": history, "metrics": metrics}, checkpoint)
+        write_csv(output / "history.csv", history)
+        write_csv(output / "dev_metrics.csv", metrics)

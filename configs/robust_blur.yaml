@@ -1,0 +1,4 @@
+base: robustness.yaml
+run_name: blur_a
+output_dir: results/robust_v1/blur_a
+specialized_mix: {clean: 30, blur: 40, transparent: 10, solid: 10, blurred_pair: 10}

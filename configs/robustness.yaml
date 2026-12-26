@@ -1,0 +1,27 @@
+# Common to both laptops. Percentages are per epoch, not per minibatch.
+seed: 42
+data_root: data
+split_path: data/robust_v1/split_ids.json
+initial_checkpoint: results/robust_v1/shared/initial.pt
+dev_threshold: 0.5  # Monitoring only. Calibrate the final policy separately.
+batch_size: 32
+num_workers: 2
+pin_memory: true
+balanced_mix: {clean: 30, blur: 25, transparent: 15, solid: 20, blurred_pair: 10}
+dev_mix: {clean: 20, blur: 20, transparent: 20, solid: 20, blurred_pair: 20}
+# Uses thriftnas.data.overlap.compose for blends and synthetic opaque masks.
+compositor: external
+training:
+  head_epochs: 1
+  specialized_epochs: 4
+  balanced_epochs: 2
+  unfreeze_last_cells: 2
+  optimizer: AdamW
+  head_lr: 0.001
+  backbone_lr: 0.0001
+  weight_decay: 0.0001
+  single_loss_weight: 0.5
+  drop_path: 0.0
+  accumulation_steps: 1
+  device: cuda
+  amp: true

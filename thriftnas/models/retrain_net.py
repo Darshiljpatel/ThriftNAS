@@ -277,13 +277,15 @@ class NetworkCIFAR(nn.Module):
     # Forward
     # -----------------------------------------------------------------------
 
-    def forward(self, x: torch.Tensor) -> torch.Tensor:
+    def forward_features(self, x: torch.Tensor) -> torch.Tensor:
+        """Pooled features shared by the original and multi-label classifiers."""
         s0 = s1 = self.stem(x)
         for cell in self.cells:
             s0, s1 = s1, cell(s0, s1, self.drop_path_prob)
-        out = self.global_pool(s1)
-        out = out.view(out.size(0), -1)
-        return self.classifier(out)
+        return self.global_pool(s1).flatten(1)
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        return self.classifier(self.forward_features(x))
 
 
 # ---------------------------------------------------------------------------
