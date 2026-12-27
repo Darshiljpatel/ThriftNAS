@@ -1,10 +1,11 @@
 """ThriftNAS Interactive Web Demo (PROJECT_SPEC §7, Step 12).
 
-Offline, CPU-based interactive demonstration with 4 tabs:
+Offline, CPU-based interactive demonstration with 5 tabs:
 1. Classify: image classification with top-3 predictions and measured latency
 2. Compare all models: side-by-side inference across all models
 3. Results: publication metrics and Pareto frontier figures
 4. Search replay: architecture parameter evolution and discovered cell genotypes
+5. Blur & Overlap: multi-label recognition with per-class Grad-CAM heatmaps
 """
 
 from __future__ import annotations
@@ -18,6 +19,7 @@ import pandas as pd
 from PIL import Image
 
 from thriftnas.models.genotypes import load_genotype, plot_genotype
+from thriftnas.utils.gradcam import explain
 from thriftnas.utils.inference import (
     CLASSES,
     compare_all_models,
@@ -27,6 +29,8 @@ from thriftnas.utils.inference import (
     measure_inference_latency,
     predict,
 )
+from thriftnas.utils.robust_dashboard import build_dashboard
+from thriftnas.utils.robust_inference import load_predictor
 
 # ---------------------------------------------------------------------------
 # Example images from CIFAR-10 test set
@@ -131,6 +135,34 @@ def get_genotype_diagrams() -> tuple[Path | None, Path | None]:
     n_png = out_dir / "cell_normal.png"
     r_png = out_dir / "cell_reduce.png"
     return (n_png if n_png.exists() else None, r_png if r_png.exists() else None)
+
+
+# ---------------------------------------------------------------------------
+# Tab 5: Blur & Overlap logic
+# ---------------------------------------------------------------------------
+
+def explain_robust(image: Image.Image, policy: str) -> tuple[dict[str, float], list, str]:
+    """Original classifier output and heatmaps for the image that was classified."""
+    predictor = load_predictor()
+    result = predictor.predict(image, policy)
+    labels = result["labels"] or list(result["scores"])[:1]
+    figures, elapsed = explain(predictor.model, image, labels)
+    original, err = load_model("ThriftNAS (lam=0.01)")
+    probs = {} if err or original is None else dict(predict(original, image))
+    kind = "accepted labels" if result["labels"] else "the top candidate only, no label was accepted"
+    return probs, figures, (
+        f"Heatmaps show {kind}, using the full-image pass. Each map is scaled separately. "
+        f"Explanation time: {elapsed:.1f} ms, not included in prediction time."
+    )
+
+
+def add_explanations(event: Any, preview: gr.Image, policy: gr.Radio) -> None:
+    """Add outputs that update after the dashboard has shown its prediction."""
+    with gr.Row():
+        original = gr.Label(num_top_classes=3, label="Original single-label model")
+        gallery = gr.Gallery(label="Grad-CAM per class", columns=2, height=280, format="png")
+    note = gr.Markdown()
+    event.success(explain_robust, [preview, policy], [original, gallery, note])
 
 
 # ---------------------------------------------------------------------------
@@ -280,6 +312,17 @@ def create_app() -> gr.Blocks:
                         gr.Image(value=str(cell_normal), label="Derived Normal Cell")
                     if cell_reduce:
                         gr.Image(value=str(cell_reduce), label="Derived Reduction Cell")
+
+            # ===============================================================
+            # TAB 5: Blur & Overlap
+            # ===============================================================
+            with gr.TabItem("Blur & Overlap"):
+                try:
+                    load_predictor()
+                except (OSError, ValueError, KeyError) as exc:
+                    gr.Markdown(f"**Robust model unavailable.** {exc}")
+                else:
+                    build_dashboard(explain=add_explanations)
 
     return demo
 

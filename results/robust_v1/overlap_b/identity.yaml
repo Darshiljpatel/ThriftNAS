@@ -1,0 +1,13 @@
+classes:
+- airplane
+- automobile
+- bird
+- cat
+- deer
+- dog
+- frog
+- horse
+- ship
+- truck
+initial_sha256: 6ef303969fcc81056d4c82220bdb62aad86d624d3ff597c10853e2c771babb5b
+split_sha256: 9a2f05bf793a84fa0148aee4b6446f2962ddac42b7475dee70d755764fdadb4a

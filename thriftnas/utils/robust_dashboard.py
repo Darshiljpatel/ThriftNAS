@@ -5,7 +5,7 @@ import json
 from pathlib import Path
 
 from matplotlib.figure import Figure
-from PIL import Image, ImageFilter, ImageOps
+from PIL import Image, ImageDraw, ImageFilter, ImageOps
 
 from thriftnas.utils.robust_inference import POLICIES, REPORT, load_predictor
 
@@ -70,29 +70,42 @@ def performance_table(report):
     return columns, values
 
 
-def render_input(first, second, opacity, sigma):
-    """Generate a visible test input before prediction. No source labels are used."""
+def render_input(first, second, opacity, sigma, placement="blend"):
+    """Generate a visible test input before prediction. No source labels are used.
+
+    placement "left" or "right" puts the overlay in front as an opaque ellipse.
+    """
     image = ImageOps.exif_transpose(first).convert("RGB")
     if second is not None:
         other = ImageOps.exif_transpose(second).convert("RGB")
-        image = Image.blend(image, ImageOps.fit(other, image.size), opacity)
+        if placement == "blend":
+            image = Image.blend(image, ImageOps.fit(other, image.size), opacity)
+        else:
+            side = max(1, round(min(image.size) * .62))
+            mask = Image.new("L", (side, side))
+            ImageDraw.Draw(mask).ellipse((0, 0, side - 1, side - 1), fill=255)
+            x = 0 if placement == "left" else image.width - side
+            image.paste(ImageOps.fit(other, (side, side)), (x, (image.height - side) // 2), mask)
     if sigma:
         image = image.filter(ImageFilter.GaussianBlur(sigma * min(image.size) / 32))
     return image
 
 
-def build_dashboard(report_path=REPORT):
-    """Call inside gr.Blocks or a gr.Tab. The report pins the model checksum."""
+def build_dashboard(report_path=REPORT, explain=None):
+    """Call inside gr.Blocks or a gr.Tab. The report pins the model checksum.
+
+    explain(event, preview, policy) may add components that run after prediction.
+    """
     import gradio as gr
 
     path = Path(report_path)
     report = json.loads(path.read_text(encoding="utf-8"))
     predictor = load_predictor(path)
 
-    def classify(first, second, opacity, sigma, policy):
+    def classify(first, second, opacity, sigma, policy, placement="blend"):
         if first is None:
             raise gr.Error("Choose a primary image first.")
-        image = render_input(first, second, opacity, sigma)
+        image = render_input(first, second, opacity, sigma, placement)
         result = predictor.predict(image, policy)
         messages = {"uncertain": "Uncertain · try a clearer image",
                     "ambiguous": "Ambiguous · more than two labels passed"}
@@ -110,7 +123,9 @@ def build_dashboard(report_path=REPORT):
         preview = gr.Image(type="pil", label="Image sent to classifier", interactive=False,
                            height=180, format="png")
     with gr.Row():
-        opacity = gr.Slider(0, 1, value=.5, step=.05, label="Overlay opacity")
+        placement = gr.Radio([("Transparent blend", "blend"), ("Opaque, left", "left"),
+                              ("Opaque, right", "right")], value="blend", label="Overlay placement")
+        opacity = gr.Slider(0, 1, value=.5, step=.05, label="Blend opacity")
         sigma = gr.Slider(0, 2, value=0, step=.1, label="Blur at 32 px scale")
         policy = gr.Radio([(NAMES[k], k) for k in POLICIES], value=report["default"],
                           label="Inference policy")
@@ -118,7 +133,10 @@ def build_dashboard(report_path=REPORT):
     with gr.Row():
         outcome = gr.Markdown("Run recognition to see accepted labels and latency.")
         scores = gr.Label(num_top_classes=3, label="Highest scores · candidates only")
-    run.click(classify, [first, second, opacity, sigma, policy], [preview, scores, outcome])
+    event = run.click(classify, [first, second, opacity, sigma, policy, placement],
+                      [preview, scores, outcome])
+    if explain is not None:
+        explain(event, preview, policy)
     gr.Markdown("## Development benchmark\n" + summary(report))
     gr.Plot(value=performance_plot(report), show_label=False)
     headers, values = performance_table(report)
