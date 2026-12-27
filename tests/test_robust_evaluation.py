@@ -138,5 +138,48 @@ def test_app_keeps_existing_tabs_and_explains(monkeypatch):
     assert len(labels) == 5
     assert all(any(name in label for label in labels) for name in (
         "Classify", "Compare All Models", "Results", "Search Replay", "Blur & Overlap"))
-    original, figures, note = app.explain_robust(Image.new("RGB", (32, 32), "blue"), "single")
+    from thriftnas.utils.robust_inference import load_predictor
+
+    image = Image.new("RGB", (32, 32), "blue")
+    predictor = load_predictor()
+    result = predictor.predict(image, "single")
+    original, figures, note = app.explain_robust(predictor.model, image, result, True)
     assert len(original) == 3 and 1 <= len(figures) <= 2 and "ms" in note
+
+
+def test_failed_candidate_cannot_be_packaged(tmp_path, monkeypatch):
+    import json
+
+    report = {"sha256": {"overlap_b/balanced": "unused"}, "passed_guardrails": []}
+    (tmp_path / "report.json").write_text(json.dumps(report), encoding="utf-8")
+    release = tmp_path / "release"
+    monkeypatch.setattr(ev, "RELEASE", release)
+    with pytest.raises(SystemExit, match="Release blocked"):
+        ev.package("overlap_b/balanced", tmp_path)
+    assert not release.exists()
+
+
+def test_dashboard_selects_and_compares_both_models(monkeypatch):
+    gr = pytest.importorskip("gradio")
+    from thriftnas.utils.robust_dashboard import TEAM_REPORTS, build_dashboard
+
+    models = list(TEAM_REPORTS)
+    for path in TEAM_REPORTS.values():
+        assert path.is_file()
+    image = Image.new("RGB", (32, 32), "blue")
+    seen = []
+
+    def explain(model, rendered, result, enabled):
+        seen.append((model, rendered, result, enabled))
+        return {}, [], ""
+
+    with gr.Blocks(analytics_enabled=False):
+        classify = build_dashboard(explain=explain)
+    for name in models:
+        preview, scores, text, *_ = classify(
+            image, None, .5, 0, "adaptive", "blend", name, True, True
+        )
+        assert all(label in text for label in models)
+        assert len(scores) == 10 and seen[-1][1] is preview
+        assert seen[-1][2]["policy"] == "adaptive"
+    assert seen[0][0] is not seen[1][0]

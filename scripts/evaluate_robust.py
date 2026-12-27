@@ -236,6 +236,8 @@ def package(name, dev_report):
     report = json.loads((dev_report / "report.json").read_text(encoding="utf-8"))
     if name not in report["sha256"]:
         raise SystemExit(f"{name} is not in the development report")
+    if name not in report["passed_guardrails"]:
+        raise SystemExit(f"{name} missed the development guardrails. Release blocked.")
     source = RUNS / f"{name}.pt"
     if checksum(source) != report["sha256"][name]:
         raise SystemExit("Checkpoint changed since evaluation. Rerun the development report.")
@@ -258,6 +260,8 @@ def released(device):
     if not path.is_file():
         raise SystemExit("No release yet. Agree on a model, then run --release <run>/<snapshot>.")
     settings = json.loads(path.read_text(encoding="utf-8"))
+    if settings.get("passed_guardrails") is not True:
+        raise SystemExit("The packaged model missed the development guardrails.")
     if checksum(RELEASE / "model.pt") != settings["sha256"]:
         raise SystemExit("The released model does not match its recorded checksum")
     return load_robust_model(RELEASE / "model.pt", device), settings

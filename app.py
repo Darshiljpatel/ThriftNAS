@@ -12,7 +12,6 @@ from __future__ import annotations
 
 import os
 from pathlib import Path
-from typing import Any
 
 import gradio as gr
 import pandas as pd
@@ -30,7 +29,6 @@ from thriftnas.utils.inference import (
     predict,
 )
 from thriftnas.utils.robust_dashboard import build_dashboard
-from thriftnas.utils.robust_inference import load_predictor
 
 # ---------------------------------------------------------------------------
 # Example images from CIFAR-10 test set
@@ -141,28 +139,19 @@ def get_genotype_diagrams() -> tuple[Path | None, Path | None]:
 # Tab 5: Blur & Overlap logic
 # ---------------------------------------------------------------------------
 
-def explain_robust(image: Image.Image, policy: str) -> tuple[dict[str, float], list, str]:
+def explain_robust(model, image: Image.Image, result: dict, show_heatmaps: bool):
     """Original classifier output and heatmaps for the image that was classified."""
-    predictor = load_predictor()
-    result = predictor.predict(image, policy)
-    labels = result["labels"] or list(result["scores"])[:1]
-    figures, elapsed = explain(predictor.model, image, labels)
     original, err = load_model("ThriftNAS (lam=0.01)")
     probs = {} if err or original is None else dict(predict(original, image))
+    if not show_heatmaps:
+        return probs, [], ""
+    labels = result["labels"] or list(result["scores"])[:1]
+    figures, elapsed = explain(model, image, labels)
     kind = "accepted labels" if result["labels"] else "the top candidate only, no label was accepted"
     return probs, figures, (
         f"Heatmaps show {kind}, using the full-image pass. Each map is scaled separately. "
         f"Explanation time: {elapsed:.1f} ms, not included in prediction time."
     )
-
-
-def add_explanations(event: Any, preview: gr.Image, policy: gr.Radio) -> None:
-    """Add outputs that update after the dashboard has shown its prediction."""
-    with gr.Row():
-        original = gr.Label(num_top_classes=3, label="Original single-label model")
-        gallery = gr.Gallery(label="Grad-CAM per class", columns=2, height=280, format="png")
-    note = gr.Markdown()
-    event.success(explain_robust, [preview, policy], [original, gallery, note])
 
 
 # ---------------------------------------------------------------------------
@@ -317,12 +306,7 @@ def create_app() -> gr.Blocks:
             # TAB 5: Blur & Overlap
             # ===============================================================
             with gr.TabItem("Blur & Overlap"):
-                try:
-                    load_predictor()
-                except (OSError, ValueError, KeyError) as exc:
-                    gr.Markdown(f"**Robust model unavailable.** {exc}")
-                else:
-                    build_dashboard(explain=add_explanations)
+                build_dashboard(explain=explain_robust)
 
     return demo
 

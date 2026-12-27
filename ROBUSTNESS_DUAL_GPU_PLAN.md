@@ -44,6 +44,12 @@ Adaptive requested extra views for 17.6% of inputs. The pair gain of 0.83 percen
 
 ### Run the dashboard
 
+Phase 1 integration supports both trained candidates. In the **Blur & Overlap**
+tab of `app.py`, choose Darshil’s refined model or Priyansh’s balanced model.
+Enable comparison to see both predictions on the same input and enable Grad-CAM
+to explain the selected model’s output. Each model uses its own benchmark report.
+The current development evaluation approved no release candidate.
+
 Use a separate PowerShell terminal in the repository. The dashboard reads the checkpoint recorded in `results/robust_v1/benchmark/report.json`. It verifies the file checksum and uses CPU inference. It does not update the model.
 
 ```powershell

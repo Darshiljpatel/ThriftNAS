@@ -1,0 +1,85 @@
+{
+  "checkpoint": "results/robust_v1/overlap_b/balanced.pt",
+  "sha256": "e9fd98573ef0c469fd2c0e93e5eeba10340eaa6b66ad4147a4964032bf7aa6d6",
+  "baseline_weights_sha256": "3dcde1057969e8100c9889cf14f943b1bf4a10713879880b2bfc4a44fa19f685",
+  "policies": {
+    "single": {
+      "threshold": 0.55,
+      "low": 0.0,
+      "band": 0.0
+    },
+    "always": {
+      "threshold": 0.55,
+      "low": 0.0,
+      "band": 0.0
+    },
+    "adaptive": {
+      "threshold": 0.55,
+      "low": 0.45,
+      "band": 0.05
+    }
+  },
+  "results": {
+    "single": {
+      "blur": 0.745,
+      "blurred_pair": 0.015,
+      "clean": 0.915,
+      "solid": 0.145,
+      "transparent": 0.135,
+      "pair": 0.09833333333333333,
+      "exact": 0.391,
+      "extra": 0.0575,
+      "clean_top1": 0.955,
+      "abstain": 0.13,
+      "retry_rate": 0.0,
+      "mean_ms": 49.28431839998666,
+      "median_ms": 40.338900000278954,
+      "p95_ms": 108.77106000098138,
+      "savings_vs_always": 0.6178844609602697
+    },
+    "always": {
+      "blur": 0.705,
+      "blurred_pair": 0.03,
+      "clean": 0.91,
+      "solid": 0.19,
+      "transparent": 0.15,
+      "pair": 0.12333333333333334,
+      "exact": 0.397,
+      "extra": 0.0575,
+      "clean_top1": 0.955,
+      "abstain": 0.137,
+      "retry_rate": 1.0,
+      "mean_ms": 128.97753000006196,
+      "median_ms": 108.34514999987732,
+      "p95_ms": 283.0679100010457,
+      "savings_vs_always": 0.0
+    },
+    "adaptive": {
+      "blur": 0.74,
+      "blurred_pair": 0.025,
+      "clean": 0.92,
+      "solid": 0.175,
+      "transparent": 0.14,
+      "pair": 0.11333333333333333,
+      "exact": 0.4,
+      "extra": 0.0525,
+      "clean_top1": 0.96,
+      "abstain": 0.125,
+      "retry_rate": 0.178,
+      "mean_ms": 62.26352959995347,
+      "median_ms": 42.55339999963326,
+      "p95_ms": 118.9701900008003,
+      "savings_vs_always": 0.5172528920353525
+    }
+  },
+  "default": "single",
+  "original_clean_top1": 0.98,
+  "timed": 500,
+  "meets_guardrails": {
+    "single": false,
+    "always": false,
+    "adaptive": false
+  },
+  "calibration_count": 4000,
+  "comparison_count": 1000
+}

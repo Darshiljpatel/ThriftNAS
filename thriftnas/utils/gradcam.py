@@ -55,7 +55,7 @@ def explain(model, image, labels, min_side=224):
     maps, _ = class_maps(model, INFERENCE_TRANSFORM(rgb).unsqueeze(0),
                          [CLASSES.index(label) for label in labels])
     # Keep small CIFAR images readable and avoid colouring huge uploads.
-    scale = min_side / min(rgb.size)
+    scale = min(min_side / min(rgb.size), 1024 / max(rgb.size))
     canvas = rgb.resize([max(1, round(side * scale)) for side in rgb.size],
                         Image.Resampling.BICUBIC)
     figures = [(overlay(canvas, heat.numpy()), label) for heat, label in zip(maps, labels)]

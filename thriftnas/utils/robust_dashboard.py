@@ -12,6 +12,10 @@ from thriftnas.utils.robust_inference import POLICIES, REPORT, load_predictor
 
 NAMES = {"single": "One view", "always": "Always three", "adaptive": "Adaptive"}
 COLORS = {"single": "#38589e", "always": "#ab5732", "adaptive": "#00796b"}
+TEAM_REPORTS = {
+    "Darshil · refined blur model": REPORT,
+    "Priyansh · balanced overlap model": REPORT.parent.parent / "benchmark_b/report.json",
+}
 
 
 def performance_plot(report):
@@ -91,32 +95,68 @@ def render_input(first, second, opacity, sigma, placement="blend"):
     return image
 
 
-def build_dashboard(report_path=REPORT, explain=None):
+def build_dashboard(report_path=None, explain=None):
     """Call inside gr.Blocks or a gr.Tab. The report pins the model checksum.
 
-    explain(event, preview, policy) may add components that run after prediction.
+    An optional explanation callback receives the selected model, rendered image
+    and existing prediction result.
     """
     import gradio as gr
 
-    path = Path(report_path)
-    report = json.loads(path.read_text(encoding="utf-8"))
-    predictor = load_predictor(path)
+    paths = TEAM_REPORTS if report_path is None else {"Selected checkpoint": Path(report_path)}
+    paths = {name: path for name, path in paths.items() if path.is_file()}
+    if not paths:
+        gr.Markdown("**Robust model unavailable.** No benchmark report found.")
+        return
+    reports = {name: json.loads(path.read_text(encoding="utf-8"))
+               for name, path in paths.items()}
+    initial = next(iter(paths))
 
-    def classify(first, second, opacity, sigma, policy, placement="blend"):
+    def classify(first, second, opacity, sigma, policy, placement, model_name,
+                 compare, show_heatmaps):
         if first is None:
             raise gr.Error("Choose a primary image first.")
         image = render_input(first, second, opacity, sigma, placement)
-        result = predictor.predict(image, policy)
+        try:
+            predictor = load_predictor(paths[model_name])
+            result = predictor.predict(image, policy)
+            text = describe(result, model_name, predictor.policies[policy]["threshold"])
+            if compare:
+                for name, path in paths.items():
+                    if name != model_name:
+                        other = load_predictor(path)
+                        text += "\n\n" + describe(other.predict(image, policy), name,
+                                                  other.policies[policy]["threshold"])
+        except (OSError, ValueError, KeyError, RuntimeError) as exc:
+            raise gr.Error(f"Recognition failed. {exc}") from exc
+        outputs = (image, result["scores"], text)
+        if explain is not None:
+            outputs += explain(predictor.model, image, result, show_heatmaps)
+        return outputs
+
+    def describe(result, model_name, threshold):
         messages = {"uncertain": "Uncertain · try a clearer image",
                     "ambiguous": "Ambiguous · more than two labels passed"}
         text = messages.get(result["status"], " + ".join(result["labels"]))
-        return image, result["scores"], (
-            f"### {text}\n{result['views']} view(s) · {result['latency_ms']:.1f} ms CPU · "
-            f"label threshold {predictor.policies[policy]['threshold']:.2f}"
+        return (
+            f"**{model_name}** · {text}  \n"
+            f"{result['views']} view(s) · {result['latency_ms']:.1f} ms CPU · "
+            f"threshold {threshold:.2f}"
         )
+
+    def benchmark_panel(name):
+        report = reports[name]
+        _, values = performance_table(report)
+        return (report["default"], "## Development benchmark\n" + summary(report),
+                performance_plot(report), values, f"Checkpoint `{report['checkpoint']}`.")
 
     gr.Markdown("## ThriftNAS · Adaptive recognition\n"
                 "Upload a scene or blend two images. Scores are independent across ten CIFAR-10 classes.")
+    with gr.Row():
+        model_name = gr.Dropdown(list(paths), value=initial, label="Model")
+        compare = gr.Checkbox(label="Compare both models on this image",
+                              visible=len(paths) > 1)
+        show_heatmaps = gr.Checkbox(label="Generate Grad-CAM", visible=explain is not None)
     with gr.Row():
         first = gr.Image(type="pil", label="Primary image", height=180)
         second = gr.Image(type="pil", label="Optional overlay", height=180)
@@ -127,28 +167,35 @@ def build_dashboard(report_path=REPORT, explain=None):
                               ("Opaque, right", "right")], value="blend", label="Overlay placement")
         opacity = gr.Slider(0, 1, value=.5, step=.05, label="Blend opacity")
         sigma = gr.Slider(0, 2, value=0, step=.1, label="Blur at 32 px scale")
-        policy = gr.Radio([(NAMES[k], k) for k in POLICIES], value=report["default"],
+        policy = gr.Radio([(NAMES[k], k) for k in POLICIES], value=reports[initial]["default"],
                           label="Inference policy")
     run = gr.Button("Recognize objects", variant="primary")
     with gr.Row():
         outcome = gr.Markdown("Run recognition to see accepted labels and latency.")
         scores = gr.Label(num_top_classes=3, label="Highest scores · candidates only")
-    event = run.click(classify, [first, second, opacity, sigma, policy, placement],
-                      [preview, scores, outcome])
+    outputs = [preview, scores, outcome]
     if explain is not None:
-        explain(event, preview, policy)
-    gr.Markdown("## Development benchmark\n" + summary(report))
-    gr.Plot(value=performance_plot(report), show_label=False)
-    headers, values = performance_table(report)
-    gr.Dataframe(headers=headers, value=values, interactive=False, wrap=True)
+        original = gr.Label(num_top_classes=3, label="Original single-label model")
+        gallery = gr.Gallery(label="Grad-CAM for the selected model", columns=2, format="png")
+        note = gr.Markdown()
+        outputs.extend([original, gallery, note])
+    run.click(classify, [first, second, opacity, sigma, policy, placement,
+                         model_name, compare, show_heatmaps], outputs)
+    _, heading, figure, values, checkpoint = benchmark_panel(initial)
+    benchmark_heading = gr.Markdown(heading)
+    plot = gr.Plot(value=figure, show_label=False)
+    headers, _ = performance_table(reports[initial])
+    table = gr.Dataframe(headers=headers, value=values, interactive=False, wrap=True)
     gr.Markdown("Image columns show exact label matches. Extra labels counts single images "
                 "with multiple classes above threshold. Savings compare mean CPU time with "
-                "always using three views. "
-                f"Checkpoint `{report['checkpoint']}`.")
+                "always using three views.")
+    checkpoint_text = gr.Markdown(checkpoint)
+    model_name.change(benchmark_panel, [model_name],
+                      [policy, benchmark_heading, plot, table, checkpoint_text])
     return classify
 
 
-def create_app(report_path=REPORT):
+def create_app(report_path=None):
     import gradio as gr
 
     with gr.Blocks(title="ThriftNAS · Adaptive recognition", analytics_enabled=False) as app:
@@ -158,7 +205,7 @@ def create_app(report_path=REPORT):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--report", type=Path, default=REPORT)
+    parser.add_argument("--report", type=Path)
     parser.add_argument("--port", type=int, default=7861)
     args = parser.parse_args()
     create_app(args.report).launch(server_name="127.0.0.1", server_port=args.port, share=False)
