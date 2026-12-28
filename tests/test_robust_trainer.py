@@ -9,7 +9,7 @@ from torch import nn
 from scripts.train_robust import validate
 from thriftnas.data.robustness import load_config
 from thriftnas.trainers.robust_trainer import (
-    atomic_save, condition_metrics, mixed_loss, phase_for, set_phase, write_csv,
+    atomic_save, condition_metrics, learning_rates, mixed_loss, phase_for, set_phase, write_csv,
 )
 
 
@@ -87,3 +87,9 @@ def test_checkpoint_and_log_replacement(tmp_path):
     write_csv(log, rows)
     write_csv(log, rows)
     assert list(csv.DictReader(log.read_text().splitlines())) == [{"epoch": "1"}, {"epoch": "2"}]
+
+def test_cosine_rates_are_optional():
+    plain = {"head_lr": .1, "backbone_lr": .01}
+    assert learning_rates(5, 10, plain) == (.1, .01)
+    assert learning_rates(0, 10, {**plain, "cosine": True}) == (.1, .01)
+    assert learning_rates(5, 10, {**plain, "cosine": True}) == pytest.approx((.05, .005))

@@ -1,6 +1,7 @@
 """CUDA fine-tuning of a shared ThriftNAS backbone and multi-label head."""
 
 import csv
+import math
 import random
 import time
 from itertools import islice
@@ -80,6 +81,14 @@ def evaluate(model, loader, threshold):
             else:
                 groups.append(mode)
     return condition_metrics(torch.cat(predictions), torch.cat(labels), groups, threshold)
+
+
+def learning_rates(epoch, epochs, settings):
+    """Head and backbone rates. Optional cosine decay depends only on the epoch."""
+    scale = 1.0
+    if settings.get("cosine", False):
+        scale = .5 * (1 + math.cos(math.pi * epoch / epochs))
+    return settings["head_lr"] * scale, settings["backbone_lr"] * scale
 
 
 def train_epoch(model, loader, optimizer, scaler, settings):
@@ -193,6 +202,8 @@ def fit(model, train, dev, config, output, identity, *, resume=False):
         print(f"Epoch {epoch + 1}/{epochs} ({phase})", flush=True)
         train.dataset.set_epoch(epoch)
         set_phase(model, phase, settings)
+        for group, lr in zip(optimizer.param_groups, learning_rates(epoch, epochs, settings)):
+            group["lr"] = lr
         tag = {"epoch": epoch + 1, "phase": phase}
         history.append({**tag, **train_epoch(model, train, optimizer, scaler, settings)})
         rows = evaluate(model, dev, config["dev_threshold"])

@@ -1,0 +1,26 @@
+# Longer fine-tuning of overlap_b with every cell trainable. Report it separately
+# from the original A/B comparison. best.pt keeps the epoch with the most pairs correct.
+base: robustness.yaml
+run_name: overlap_b_refine
+output_dir: results/robust_v1/overlap_b_refine
+initial_checkpoint: results/robust_v1/overlap_b/balanced.pt
+batch_size: 64
+num_workers: 4
+specialized_mix: {clean: 20, blur: 15, transparent: 25, solid: 25, blurred_pair: 15}
+training:
+  head_epochs: 0
+  specialized_epochs: 20
+  balanced_epochs: 0
+  epoch_offset: 7
+  patience: 20
+  unfreeze_last_cells: 8
+  optimizer: AdamW
+  head_lr: 0.001
+  backbone_lr: 0.0005
+  cosine: true
+  weight_decay: 0.0005
+  single_loss_weight: 0.5
+  drop_path: 0.0
+  accumulation_steps: 1
+  device: cuda
+  amp: true
