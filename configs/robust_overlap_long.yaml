@@ -1,0 +1,29 @@
+# Continues overlap_b_refine with more clean images, the original classifier as a teacher
+# on clean images, and averaged weights. specialized.pt is the final averaged model.
+base: robustness.yaml
+run_name: overlap_b_long
+output_dir: results/robust_v1/overlap_b_long
+initial_checkpoint: results/robust_v1/overlap_b_refine/specialized.pt
+batch_size: 64
+num_workers: 2
+persistent_workers: true
+specialized_mix: {clean: 30, blur: 10, transparent: 22, solid: 23, blurred_pair: 15}
+training:
+  head_epochs: 0
+  specialized_epochs: 40
+  balanced_epochs: 0
+  epoch_offset: 27
+  patience: 40
+  unfreeze_last_cells: 8
+  optimizer: AdamW
+  head_lr: 0.001
+  backbone_lr: 0.0005
+  cosine: true
+  weight_decay: 0.0005
+  single_loss_weight: 0.5
+  distill_weight: 0.5
+  ema_decay: 0.999
+  drop_path: 0.0
+  accumulation_steps: 1
+  device: cuda
+  amp: true

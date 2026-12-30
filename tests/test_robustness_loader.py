@@ -8,7 +8,9 @@ from PIL import Image
 from torch.utils.data import DataLoader
 
 from thriftnas.data.cifar10 import _MEAN, _STD
-from thriftnas.data.robustness import RobustDataset, build_loaders, load_config
+from thriftnas.data.robustness import (
+    EpochSampler, RobustDataset, build_loaders, load_config, persistent_loaders,
+)
 
 
 class Sources:
@@ -100,6 +102,31 @@ def test_external_composition_before_blur_and_normalization():
             np.testing.assert_allclose(pixel, 1, atol=1e-6)
         else:
             assert (pixel < 0.99).all()
+
+
+def test_epoch_sampler_updates_a_stale_worker_copy():
+    main, worker = dataset(), dataset()
+    for epoch in (3, 6):
+        main.set_epoch(epoch)
+        keys = list(EpochSampler(main))
+        assert len(keys) == 100 and keys[5] == (epoch, 5)
+        item, expected = worker[keys[5]], main[5]
+        assert item["source_id"] == expected["source_id"]
+        torch.testing.assert_close(item["image"], expected["image"])
+
+
+def test_persistent_workers_match_plain_loader():
+    config = load_config()
+    config.update(batch_size=32, num_workers=1, pin_memory=False)
+    train, dev = dataset(config=config), dataset("dev", config=config)
+    loader, batches = persistent_loaders(train, dev, config)
+    for epoch in (0, 1):
+        train.set_epoch(epoch)
+        for got, plain in zip(loader, DataLoader(train, batch_size=32), strict=True):
+            torch.testing.assert_close(got["image"], plain["image"])
+            assert got["condition"] == plain["condition"]
+    for got, plain in zip(batches, DataLoader(dev, batch_size=32), strict=True):
+        torch.testing.assert_close(got["image"], plain["image"])
 
 
 def test_invalid_mix():

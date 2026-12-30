@@ -16,7 +16,7 @@ from thriftnas.data.robustness import RobustDataset, load_config, split_ids
 from thriftnas.models.robust_net import ROOT, WEIGHTS, initialize, load_robust_model
 from thriftnas.utils.inference import INFERENCE_TRANSFORM
 from thriftnas.utils.robust_inference import (
-    POLICIES, REPORT, Predictor, checksum, crop_views, fuse, retry,
+    POLICIES, REPORT, Predictor, accept, checksum, crop_views, fuse, retry,
 )
 
 
@@ -57,8 +57,8 @@ def score_views(model, original, images, device):
     return tuple(np.concatenate(part) for part in (full, combined, reference))
 
 
-def metrics(scores, target, groups, threshold):
-    pred = scores >= threshold
+def metrics(scores, target, groups, threshold, keep_top=False):
+    pred = accept(scores, threshold, keep_top)
     correct = (pred == target).all(1)
     singles = target.sum(1) == 1
     clean = groups == "clean"
@@ -75,7 +75,7 @@ def eligible(row, baseline):
     return row["extra"] <= .05 and row["clean_top1"] >= baseline - .02
 
 
-def calibrate(full, combined, reference, target, groups):
+def calibrate(full, combined, reference, target, groups, keep_top=False):
     clean = groups == "clean"
     baseline = (reference[clean].argmax(1) == target[clean].argmax(1)).mean()
     policies = {}
@@ -86,13 +86,15 @@ def calibrate(full, combined, reference, target, groups):
                     if name == "adaptive" else [(0., 0.)])
             for low, band in grid:
                 settings = {"threshold": t / 100, "low": low, "band": band}
+                if keep_top:
+                    settings["keep_top"] = True
                 scores = combined if name == "always" else full
                 rate = 0.
                 if name == "adaptive":
                     use = retry(full, settings)
                     rate = float(use.mean())
                     scores = np.where(use[:, None], combined, full)
-                row = metrics(scores, target, groups, settings["threshold"])
+                row = metrics(scores, target, groups, settings["threshold"], keep_top)
                 quality = np.mean([row[k] for k in ("blur", "transparent", "solid", "blurred_pair")])
                 # If clean top-1 is below target at every threshold, still
                 # constrain false second labels and the extra-view budget.
@@ -133,6 +135,8 @@ def main():
     parser.add_argument("--out", type=Path, default=REPORT.parent)
     parser.add_argument("--timed", type=int, default=500, choices=range(500, 1001),
                         metavar="500..1000")
+    parser.add_argument("--keep-top", action="store_true",
+                        help="Always accept the top class and threshold only the second")
     args = parser.parse_args()
     torch.set_num_threads(1)
     device = "cuda" if torch.cuda.is_available() else "cpu"
@@ -145,7 +149,8 @@ def main():
     data = examples()
     images, y, groups = next(data)
     print("Scoring calibration images", flush=True)
-    policies = calibrate(*score_views(model, original, images, device), y, groups)
+    policies = calibrate(*score_views(model, original, images, device), y, groups,
+                         args.keep_top)
     warmup = images[:20]
     images, y, groups = next(data)
     full, combined, ref = score_views(model, original, images, device)
@@ -154,7 +159,8 @@ def main():
     rows = {}
     for name, settings in policies.items():
         use = retry(full, settings) if name == "adaptive" else np.full(len(y), name == "always")
-        row = metrics(np.where(use[:, None], combined, full), y, groups, settings["threshold"])
+        row = metrics(np.where(use[:, None], combined, full), y, groups,
+                      settings["threshold"], args.keep_top)
         row["retry_rate"] = float(use.mean())
         rows[name] = row
     del original

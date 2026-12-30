@@ -9,6 +9,7 @@ from scripts import evaluate_robust as ev
 from thriftnas.models.robust_net import initialize
 from thriftnas.utils.gradcam import class_maps, explain, overlay
 from thriftnas.utils.robust_dashboard import render_input
+from thriftnas.utils.robust_inference import accept, interpret
 
 
 GROUPS = np.array(["clean", "blur", "transparent", "solid", "blurred_pair"])
@@ -43,15 +44,22 @@ def test_build_set_is_balanced_and_repeatable():
     assert torch.equal(images, ev.build_set(FakeSource(), range(20), 1, per_pair=2)[0])
 
 
-def test_softmax_selection_always_keeps_top_one():
+def test_keep_top_rule():
     scores = np.array([[.2, .15, .1], [.5, .45, .05]])
-    assert ev.select(scores, .4, softmax=True).tolist() == [
+    assert accept(scores, .4, keep_top=True).tolist() == [
         [True, False, False], [True, True, False]]
+    assert accept(scores, .4).tolist() == [[False] * 3, [True, True, False]]
+    # A third class above the threshold is never accepted.
+    assert accept(np.array([.7, .9, .8]), .5, keep_top=True).tolist() == [False, True, True]
+    weak, sure = (interpret(row, .4, keep_top=True) for row in scores)
+    assert (weak["status"], weak["labels"]) == ("low_confidence", ["airplane"])
+    assert (sure["status"], sure["labels"]) == ("accepted", ["airplane", "automobile"])
+    assert interpret(scores[0], .4)["status"] == "uncertain"
 
 
 def test_metrics_count_extras_misses_and_abstentions():
     scores = np.array([[.9, .8, .1], [.9, .1, .1], [.9, .8, .1], [.9, .1, .1], [.1, .1, .1]])
-    row = ev.metrics(scores, ev.select(scores, .5), TRUTH, GROUPS, KINDS)
+    row = ev.metrics(scores, accept(scores, .5), TRUTH, GROUPS, KINDS)
     assert (row["clean"], row["blur"], row["transparent"], row["solid"]) == (0, 1, 1, 0)
     assert row["extra"] == .5 and row["abstain"] == .2 and row["false_positive"] == .2
     assert row["missed_second"] == pytest.approx(1 / 3)

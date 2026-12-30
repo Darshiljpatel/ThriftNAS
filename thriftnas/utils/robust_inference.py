@@ -39,12 +39,28 @@ def fuse(full, first, second):
     return .6 * full + .4 * np.maximum(first, second)
 
 
-def interpret(scores, threshold):
+def accept(scores, threshold, keep_top=False):
+    """Boolean labels for one score vector or a matrix.
+
+    By default every class at or above the threshold is accepted. With keep_top,
+    the strongest class is always accepted and only the runner-up is thresholded.
+    """
+    chosen = scores >= threshold
+    if keep_top:
+        rank = np.argsort(np.argsort(-scores, axis=-1), axis=-1)
+        chosen = (rank == 0) | ((rank == 1) & chosen)
+    return chosen
+
+
+def interpret(scores, threshold, keep_top=False):
     ranked = np.argsort(-scores)
-    labels = [CLASSES[i] for i in ranked if scores[i] >= threshold]
+    chosen = accept(scores, threshold, keep_top)
+    labels = [CLASSES[i] for i in ranked if chosen[i]]
     status = "uncertain" if not labels else "ambiguous" if len(labels) > 2 else "accepted"
+    if keep_top and scores.max() < threshold:
+        status = "low_confidence"
     return {
-        "labels": labels if status == "accepted" else [],
+        "labels": labels if status in ("accepted", "low_confidence") else [],
         "scores": {CLASSES[i]: float(scores[i]) for i in ranked},
         "status": status,
     }
@@ -75,7 +91,7 @@ class Predictor:
             views = torch.stack([INFERENCE_TRANSFORM(view) for view in crop_views(rgb)])
             crops, _ = self.model(views)
             scores = fuse(scores, *crops.sigmoid().numpy())
-        result = interpret(scores, settings["threshold"])
+        result = interpret(scores, settings["threshold"], settings.get("keep_top", False))
         result.update(policy=policy, views=3 if use_crops else 1,
                       latency_ms=(time.perf_counter() - start) * 1000)
         return result

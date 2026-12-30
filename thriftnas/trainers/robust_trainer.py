@@ -1,5 +1,6 @@
 """CUDA fine-tuning of a shared ThriftNAS backbone and multi-label head."""
 
+import copy
 import csv
 import math
 import random
@@ -44,6 +45,29 @@ def mixed_loss(presence, original, targets, *, weight, samples, singles):
         ce = F.cross_entropy(original, targets.argmax(1), reduction="none")
         loss = loss + weight * (ce * mask).sum() / singles
     return loss
+
+
+def distill_loss(presence, reference, *, weight, count, temperature=2.0):
+    """Match the original classifier's class ranking. Pass clean images only."""
+    kl = F.kl_div(F.log_softmax(presence / temperature, 1),
+                  F.log_softmax(reference / temperature, 1),
+                  reduction="sum", log_target=True)
+    return weight * temperature**2 * kl / count
+
+
+@torch.no_grad()
+def update_average(pairs, decay):
+    """Exponential moving average of weights and batch-norm statistics."""
+    floats, counters = pairs
+    torch._foreach_lerp_(*floats, 1 - decay)
+    torch._foreach_copy_(*counters)
+
+
+def average_pairs(average, model):
+    """Matching tensors, split into averaged floats and copied integer counters."""
+    pairs = list(zip(average.state_dict().values(), model.state_dict().values()))
+    return [[list(side) for side in zip(*(p for p in pairs if p[0].is_floating_point() == kind))]
+            for kind in (True, False)]
 
 
 def condition_metrics(scores, targets, conditions, threshold):
@@ -91,15 +115,17 @@ def learning_rates(epoch, epochs, settings):
     return settings["head_lr"] * scale, settings["backbone_lr"] * scale
 
 
-def train_epoch(model, loader, optimizer, scaler, settings):
+def train_epoch(model, loader, optimizer, scaler, settings, teacher=None, average=None):
     iterator = iter(loader)
     total = torch.zeros((), device="cuda")
+    pairs = average_pairs(average, model) if average is not None else None
     seen = updates = 0
     start = time.perf_counter()
     torch.cuda.reset_peak_memory_stats()
     while batches := list(islice(iterator, settings["accumulation_steps"])):
         samples = sum(len(b["target"]) for b in batches)
         singles = sum(int((b["target"].sum(1) == 1).sum()) for b in batches)
+        cleans = sum(b["condition"].count("clean") for b in batches)
         optimizer.zero_grad(set_to_none=True)
         for batch in batches:
             images = batch["image"].cuda(non_blocking=True)
@@ -109,10 +135,19 @@ def train_epoch(model, loader, optimizer, scaler, settings):
                 loss = mixed_loss(presence, original, targets,
                                   weight=settings["single_loss_weight"],
                                   samples=samples, singles=singles)
+                clean = [i for i, c in enumerate(batch["condition"]) if c == "clean"]
+                if teacher is not None and clean:
+                    clean = torch.tensor(clean, device="cuda")
+                    with torch.no_grad():
+                        reference = teacher(images[clean])
+                    loss = loss + distill_loss(presence[clean], reference, count=cleans,
+                                               weight=settings["distill_weight"])
             scaler.scale(loss).backward()
             total += loss.detach() * samples
         scaler.step(optimizer)
         scaler.update()
+        if average is not None:
+            update_average(pairs, settings["ema_decay"])
         seen += samples
         updates += 1
         if updates % 100 == 0:
@@ -163,8 +198,11 @@ def pair_score(rows):
     )
 
 
-def fit(model, train, dev, config, output, identity, *, resume=False):
-    """Resume at the next complete epoch. Store both end-of-phase snapshots."""
+def fit(model, train, dev, config, output, identity, *, resume=False, teacher=None):
+    """Resume at the next complete epoch. Store both end-of-phase snapshots.
+
+    With ema_decay set, evaluation and snapshots use the averaged weights.
+    """
     settings = config["training"]
     n = settings["unfreeze_last_cells"]
     if not 1 <= n <= len(model.backbone.cells):
@@ -175,6 +213,7 @@ def fit(model, train, dev, config, output, identity, *, resume=False):
         {"params": model.backbone.cells[-n:].parameters(), "lr": settings["backbone_lr"]},
     ], weight_decay=settings["weight_decay"])
     scaler = torch.amp.GradScaler("cuda", enabled=settings["amp"])
+    average = copy.deepcopy(model).eval() if settings.get("ema_decay") else None
     checkpoint = output / "checkpoint.pt"
     history, metrics = [], []
     if resume:
@@ -182,6 +221,8 @@ def fit(model, train, dev, config, output, identity, *, resume=False):
         if state["identity"] != identity or state["config"] != config:
             raise ValueError("Config, split or initial checkpoint changed. Use a new run.")
         model.load_state_dict(state["model_state"], strict=True)
+        if average is not None:
+            average.load_state_dict(state["average_state"], strict=True)
         optimizer.load_state_dict(state["optimizer"])
         scaler.load_state_dict(state["scaler"])
         history, metrics = state["history"], state["metrics"]
@@ -205,11 +246,13 @@ def fit(model, train, dev, config, output, identity, *, resume=False):
         for group, lr in zip(optimizer.param_groups, learning_rates(epoch, epochs, settings)):
             group["lr"] = lr
         tag = {"epoch": epoch + 1, "phase": phase}
-        history.append({**tag, **train_epoch(model, train, optimizer, scaler, settings)})
-        rows = evaluate(model, dev, config["dev_threshold"])
+        history.append({**tag, **train_epoch(model, train, optimizer, scaler, settings,
+                                              teacher, average)})
+        final = model if average is None else average
+        rows = evaluate(final, dev, config["dev_threshold"])
         metrics.extend({**tag, **row} for row in rows)
         print("Dev exact match:", {r["condition"]: round(r["exact_match"], 3) for r in rows})
-        snapshot = {**tag, "model_state": model.state_dict(), "identity": identity,
+        snapshot = {**tag, "model_state": final.state_dict(), "identity": identity,
                     "config": config}
         if patience:
             score = pair_score(rows)
@@ -222,7 +265,9 @@ def fit(model, train, dev, config, output, identity, *, resume=False):
         if epoch + 1 == epochs or phase_for(epoch + 1, settings) != phase:
             if phase != "head":
                 atomic_save(snapshot, output / f"{phase}.pt")
-        atomic_save({**snapshot, "optimizer": optimizer.state_dict(),
+        extra = {} if average is None else {"average_state": average.state_dict()}
+        atomic_save({**snapshot, **extra, "model_state": model.state_dict(),
+                     "optimizer": optimizer.state_dict(),
                      "scaler": scaler.state_dict(), "rng": rng_state(),
                      "history": history, "metrics": metrics}, checkpoint)
         write_csv(output / "history.csv", history)

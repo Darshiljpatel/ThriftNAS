@@ -110,9 +110,13 @@ def build_dashboard(report_path=REPORT, explain=None):
         messages = {"uncertain": "Uncertain · try a clearer image",
                     "ambiguous": "Ambiguous · more than two labels passed"}
         text = messages.get(result["status"], " + ".join(result["labels"]))
+        if result["status"] == "low_confidence":
+            text += " · low confidence, try a clearer image"
+        settings = predictor.policies[policy]
+        rule = "second-label threshold" if settings.get("keep_top") else "label threshold"
         return image, result["scores"], (
             f"### {text}\n{result['views']} view(s) · {result['latency_ms']:.1f} ms CPU · "
-            f"label threshold {predictor.policies[policy]['threshold']:.2f}"
+            f"{rule} {settings['threshold']:.2f}"
         )
 
     gr.Markdown("## ThriftNAS · Adaptive recognition\n"

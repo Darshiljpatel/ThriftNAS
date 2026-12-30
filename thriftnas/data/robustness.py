@@ -8,7 +8,7 @@ from pathlib import Path
 import numpy as np
 import torch
 import yaml
-from torch.utils.data import DataLoader, Dataset
+from torch.utils.data import DataLoader, Dataset, Sampler
 from torchvision.transforms import functional as TF
 
 from .blur import random_blur
@@ -131,6 +131,7 @@ class RobustDataset(Dataset):
     def set_epoch(self, epoch: int):
         if epoch < 0:
             raise ValueError("Epoch is zero-based")
+        self.epoch = epoch
         training = self.config["training"]
         boundary = training["head_epochs"] + training["specialized_epochs"]
         phase = "specialized" if epoch < boundary else "balanced"
@@ -163,6 +164,10 @@ class RobustDataset(Dataset):
         return TF.to_tensor(image)
 
     def __getitem__(self, index):
+        if isinstance(index, tuple):
+            epoch, index = index
+            if epoch != self.epoch:
+                self.set_epoch(epoch)
         rng = random.Random(f"{self.key}:{index}")
         idx, condition, mode = self.order[index], self.conditions[index], self.modes[index]
         first = int(self.source.targets[idx])
@@ -190,6 +195,36 @@ class RobustDataset(Dataset):
         }
 
 
+class EpochSampler(Sampler):
+    """Send the epoch with each index, so workers can stay alive between epochs."""
+
+    def __init__(self, dataset):
+        self.dataset = dataset
+
+    def __len__(self):
+        return len(self.dataset)
+
+    def __iter__(self):
+        epoch = self.dataset.epoch
+        return ((epoch, index) for index in range(len(self.dataset)))
+
+
+def persistent_loaders(train, dev, config):
+    """Same samples as the plain loaders, without restarting workers every epoch.
+
+    Development images never change, so their batches are prepared once in memory.
+    """
+    loader = DataLoader(train, batch_size=config["batch_size"], sampler=EpochSampler(train),
+                        num_workers=config["num_workers"], pin_memory=config["pin_memory"],
+                        persistent_workers=True,
+                        generator=torch.Generator().manual_seed(config["seed"]))
+    threads = torch.get_num_threads()
+    torch.set_num_threads(1)  # Thread startup dominates 32x32 image operations.
+    batches = list(DataLoader(dev, batch_size=config["batch_size"]))
+    torch.set_num_threads(threads)
+    return loader, batches
+
+
 def build_loaders(config, *, compositor=None):
     """Load local data only. Reject stale or modified split files."""
     from torchvision.datasets import CIFAR10
@@ -197,10 +232,12 @@ def build_loaders(config, *, compositor=None):
     source = CIFAR10(config["data_root"], train=True, download=False)
     manifest = split_ids(source.targets, config["seed"])
     save_split(manifest, Path(config["split_path"]))
+    datasets = {split: RobustDataset(source, manifest[split], config, split=split,
+                                     compositor=compositor) for split in ("train", "dev")}
+    if config.get("persistent_workers", False):
+        return persistent_loaders(datasets["train"], datasets["dev"], config)
     loaders = {}
-    for split in ("train", "dev"):
-        dataset = RobustDataset(source, manifest[split], config, split=split,
-                                compositor=compositor)
+    for split, dataset in datasets.items():
         loaders[split] = DataLoader(
             dataset, batch_size=config["batch_size"], num_workers=config["num_workers"],
             pin_memory=config["pin_memory"], shuffle=False, drop_last=False,

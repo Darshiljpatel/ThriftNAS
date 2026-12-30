@@ -9,7 +9,8 @@ from torch import nn
 from scripts.train_robust import validate
 from thriftnas.data.robustness import load_config
 from thriftnas.trainers.robust_trainer import (
-    atomic_save, condition_metrics, learning_rates, mixed_loss, phase_for, set_phase, write_csv,
+    atomic_save, average_pairs, condition_metrics, distill_loss, learning_rates, mixed_loss,
+    phase_for, set_phase, update_average, write_csv,
 )
 
 
@@ -87,6 +88,26 @@ def test_checkpoint_and_log_replacement(tmp_path):
     write_csv(log, rows)
     write_csv(log, rows)
     assert list(csv.DictReader(log.read_text().splitlines())) == [{"epoch": "1"}, {"epoch": "2"}]
+
+
+def test_distillation_matches_ranking():
+    reference = torch.tensor([[4., 0, 0], [0, 4, 0]])
+    kwargs = dict(weight=.5, count=2)
+    # Presence scores may differ by a constant shift at no cost.
+    assert distill_loss(reference - 3, reference, **kwargs).item() == pytest.approx(0, abs=1e-6)
+    assert distill_loss(-reference, reference, **kwargs) > .1
+
+
+def test_average_tracks_weights_and_statistics():
+    average, model = nn.BatchNorm1d(2), nn.BatchNorm1d(2)
+    model.weight.data.fill_(3)
+    model.running_mean.fill_(10)
+    model.num_batches_tracked.fill_(7)
+    update_average(average_pairs(average, model), .9)
+    torch.testing.assert_close(average.weight.data, torch.full((2,), 1.2))
+    torch.testing.assert_close(average.running_mean, torch.ones(2))
+    assert average.num_batches_tracked == 7
+
 
 def test_cosine_rates_are_optional():
     plain = {"head_lr": .1, "backbone_lr": .01}

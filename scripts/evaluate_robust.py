@@ -1,8 +1,10 @@
 """Compare robustness candidates in single-pass mode on identical inputs.
 
 Development (safe to repeat): thresholds are fitted on 4,000 development IDs and
-every candidate is compared on the other 1,000.
+every candidate is compared on the other 1,000. By default the top class is always
+accepted and only the second is thresholded. The original rule thresholds every class.
     python -m scripts.evaluate_robust
+    python -m scripts.evaluate_robust --label-rule threshold
 Package the agreed candidate, then evaluate it ONCE on the official test split.
     python -m scripts.evaluate_robust --release overlap_b/balanced
     python -m scripts.evaluate_robust --split test
@@ -30,15 +32,17 @@ from thriftnas.data.overlap import compose
 from thriftnas.data.robustness import load_config, split_ids
 from thriftnas.models.robust_net import ROOT, WEIGHTS, initialize, load_robust_model
 from thriftnas.utils.inference import CLASSES, INFERENCE_TRANSFORM
-from thriftnas.utils.robust_inference import checksum
+from thriftnas.utils.robust_inference import accept, checksum
 
 
 RUNS = ROOT / "results/robust_v1"
 RELEASE = RUNS / "release"
 CANDIDATES = ("blur_a/specialized", "blur_a/balanced",
               "overlap_b/specialized", "overlap_b/balanced")
-# Trained with a longer schedule, so it is reported but not part of the A/B choice.
-REFERENCE = ("blur_a_refine/best",)
+# Trained with longer schedules, so they are reported but not part of the A/B choice.
+REFERENCE = ("blur_a_refine/best", "overlap_b_refine/best", "overlap_b_refine/specialized",
+             "overlap_b_long/best", "overlap_b_long/specialized")
+OUTPUTS = {"keep-top": RUNS / "evaluation_keep_top", "threshold": RUNS / "evaluation"}
 QUALITY = ("blur", "transparent", "solid", "blurred_pair")
 THRESHOLDS = np.arange(25, 81) / 100
 MAX_EXTRA = .05
@@ -105,18 +109,6 @@ def score(forward, images, device, batch=256):
                            for i in range(0, len(images), batch)])
 
 
-def select(scores, threshold, softmax=False):
-    """Presence scores are independent. Softmax keeps top-1 and thresholds the second."""
-    if not softmax:
-        return scores >= threshold
-    order = np.argsort(-scores, axis=1)
-    rows = np.arange(len(scores))
-    chosen = np.zeros(scores.shape, dtype=bool)
-    chosen[rows, order[:, 0]] = True
-    chosen[rows, order[:, 1]] = scores[rows, order[:, 1]] >= threshold
-    return chosen
-
-
 def metrics(scores, chosen, target, groups, kinds):
     correct = (chosen == target).all(1)
     pairs = target.sum(1) == 2
@@ -138,11 +130,11 @@ def metrics(scores, chosen, target, groups, kinds):
     return row
 
 
-def calibrate(scores, target, groups, kinds, softmax=False):
+def calibrate(scores, target, groups, kinds, keep_top=False):
     """Best mean quality among thresholds that respect the extra-label limit."""
     best = None
     for threshold in THRESHOLDS:
-        row = metrics(scores, select(scores, threshold, softmax), target, groups, kinds)
+        row = metrics(scores, accept(scores, threshold, keep_top), target, groups, kinds)
         key = (row["extra"] <= MAX_EXTRA, row["quality"])
         if best is None or key > best[0]:
             best = key, float(threshold)
@@ -182,11 +174,11 @@ def show(rows):
 def top_two(scores, target):
     """Diagnostic only: exact recovery if told that every input is a pair."""
     pairs = target.sum(1) == 2
-    chosen = select(scores[pairs], 0., softmax=True)
+    chosen = accept(scores[pairs], 0., keep_top=True)
     return float((chosen == target[pairs]).all(1).mean())
 
 
-def evaluate_dev(device, out):
+def evaluate_dev(device, out, keep_top=True):
     config = load_config(ROOT / "configs/robust_overlap.yaml")
     source = CIFAR10(ROOT / config["data_root"], train=True, download=False)
     fit_ids, compare_ids = comparison_split(source.targets, config["seed"])
@@ -195,26 +187,26 @@ def evaluate_dev(device, out):
     original = initialize().backbone.to(device)
     rows, thresholds, digests = {}, {}, {}
 
-    def add(name, forward, softmax=False):
-        threshold = calibrate(score(forward, fit[0], device), *fit[1:], softmax)
+    def add(name, forward, keep_top):
+        threshold = calibrate(score(forward, fit[0], device), *fit[1:], keep_top)
         scores = score(forward, held[0], device)
         rows[name] = {"threshold": threshold,
-                      **metrics(scores, select(scores, threshold, softmax), *held[1:])}
+                      **metrics(scores, accept(scores, threshold, keep_top), *held[1:])}
         thresholds[name] = threshold
         return scores
 
-    baseline = add("original", lambda x: original(x).softmax(1), softmax=True)
+    baseline = add("original", lambda x: original(x).softmax(1), True)
     for name in CANDIDATES + REFERENCE:
         path = RUNS / f"{name}.pt"
         if not path.is_file():
             print(f"Skipped {name}: {path} not found")
             continue
         model = load_robust_model(path, device)
-        add(name, lambda x: model(x)[0].sigmoid())
+        add(name, lambda x: model(x)[0].sigmoid(), keep_top)
         digests[name] = checksum(path)
     winner, passed = choose(rows, rows["original"]["clean_top1"])
     report = {
-        "split": "dev", "calibration_ids": len(fit_ids), "comparison_ids": len(compare_ids),
+        "split": "dev", "keep_top": keep_top, "calibration_ids": len(fit_ids), "comparison_ids": len(compare_ids),
         "comparison_counts": {str(g): int((held[2] == g).sum()) for g in np.unique(held[2])},
         "note": "Source images are reused across pairs. Opaque pairs use synthetic ellipses. "
                 "Checkpoints were monitored on these development IDs during training. "
@@ -245,6 +237,7 @@ def package(name, dev_report):
     shutil.copy2(source, RELEASE / "model.pt")
     settings = {"source_run": name, "sha256": report["sha256"][name],
                 "threshold": report["thresholds"][name],
+                "keep_top": report.get("keep_top", False),
                 "baseline_threshold": report["thresholds"]["original"],
                 "classes": list(CLASSES), "input_size": 32,
                 "mean": list(_MEAN), "std": list(_STD),
@@ -273,12 +266,13 @@ def evaluate_test(device):
     data = build_set(source, range(len(source)), config["seed"])
     original = initialize().backbone.to(device)
     rows = {}
-    for name, forward, threshold, softmax in (
+    for name, forward, threshold, keep_top in (
             ("original", lambda x: original(x).softmax(1), settings["baseline_threshold"], True),
-            (settings["source_run"], lambda x: model(x)[0].sigmoid(), settings["threshold"], False)):
+            (settings["source_run"], lambda x: model(x)[0].sigmoid(), settings["threshold"],
+             settings["keep_top"])):
         scores = score(forward, data[0], device)
         rows[name] = {"threshold": threshold,
-                      **metrics(scores, select(scores, threshold, softmax), *data[1:])}
+                      **metrics(scores, accept(scores, threshold, keep_top), *data[1:])}
     write_report(out, {"split": "test", "release": settings, "results": rows,
                        "baseline_weights_sha256": checksum(WEIGHTS)}, rows)
     show(rows)
@@ -316,7 +310,8 @@ def evaluate_photos(folder, device):
             image = ImageOps.exif_transpose(photo).convert("RGB")
         scores = score(lambda x: model(x)[0].sigmoid(),
                        INFERENCE_TRANSFORM(image).unsqueeze(0), device)[0]
-        found = [CLASSES[i] for i in np.flatnonzero(scores >= settings["threshold"])]
+        found = [CLASSES[i] for i in np.flatnonzero(
+            accept(scores, settings["threshold"], settings["keep_top"]))]
         correct = set(found) == set(labels)
         group = totals["pair" if len(labels) == 2 else "single"]
         group[0] += correct
@@ -339,20 +334,21 @@ def main():
     action.add_argument("--split", choices=("dev", "test"), default="dev")
     action.add_argument("--release", metavar="RUN/SNAPSHOT")
     action.add_argument("--photos", type=Path)
-    parser.add_argument("--out", type=Path, default=RUNS / "evaluation",
-                        help="Development report directory")
+    parser.add_argument("--label-rule", choices=tuple(OUTPUTS), default="keep-top")
+    parser.add_argument("--out", type=Path, help="Development report directory")
     args = parser.parse_args()
+    out = args.out or OUTPUTS[args.label_rule]
     device = "cuda" if torch.cuda.is_available() else "cpu"
     if device == "cuda":
         torch.set_num_threads(1)  # Thread startup dominates 32x32 image operations.
     if args.release:
-        package(args.release, args.out)
+        package(args.release, out)
     elif args.photos:
         evaluate_photos(args.photos, device)
     elif args.split == "test":
         evaluate_test(device)
     else:
-        evaluate_dev(device, args.out)
+        evaluate_dev(device, out, args.label_rule == "keep-top")
 
 
 if __name__ == "__main__":

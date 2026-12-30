@@ -30,7 +30,7 @@ from thriftnas.utils.inference import (
     predict,
 )
 from thriftnas.utils.robust_dashboard import build_dashboard
-from thriftnas.utils.robust_inference import load_predictor
+from thriftnas.utils.robust_inference import ROOT, load_predictor
 
 # ---------------------------------------------------------------------------
 # Example images from CIFAR-10 test set
@@ -141,9 +141,12 @@ def get_genotype_diagrams() -> tuple[Path | None, Path | None]:
 # Tab 5: Blur & Overlap logic
 # ---------------------------------------------------------------------------
 
+ROBUST_REPORT = ROOT / "results/robust_v1/benchmark_b/report.json"
+
+
 def explain_robust(image: Image.Image, policy: str) -> tuple[dict[str, float], list, str]:
     """Original classifier output and heatmaps for the image that was classified."""
-    predictor = load_predictor()
+    predictor = load_predictor(ROBUST_REPORT)
     result = predictor.predict(image, policy)
     labels = result["labels"] or list(result["scores"])[:1]
     figures, elapsed = explain(predictor.model, image, labels)
@@ -322,7 +325,7 @@ def create_app() -> gr.Blocks:
                 except (OSError, ValueError, KeyError) as exc:
                     gr.Markdown(f"**Robust model unavailable.** {exc}")
                 else:
-                    build_dashboard(explain=add_explanations)
+                    build_dashboard(ROBUST_REPORT, explain=add_explanations)
 
     return demo
 

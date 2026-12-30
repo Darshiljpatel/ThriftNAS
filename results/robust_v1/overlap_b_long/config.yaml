@@ -1,0 +1,49 @@
+balanced_mix:
+  blur: 25
+  blurred_pair: 10
+  clean: 30
+  solid: 20
+  transparent: 15
+batch_size: 64
+compositor: external
+data_root: data
+dev_mix:
+  blur: 20
+  blurred_pair: 20
+  clean: 20
+  solid: 20
+  transparent: 20
+dev_threshold: 0.5
+initial_checkpoint: results/robust_v1/overlap_b_refine/specialized.pt
+num_workers: 2
+output_dir: results/robust_v1/overlap_b_long
+persistent_workers: true
+pin_memory: true
+run_name: overlap_b_long
+seed: 42
+specialized_mix:
+  blur: 10
+  blurred_pair: 15
+  clean: 30
+  solid: 23
+  transparent: 22
+split_path: data/robust_v1/split_ids.json
+training:
+  accumulation_steps: 1
+  amp: true
+  backbone_lr: 0.0005
+  balanced_epochs: 0
+  cosine: true
+  device: cuda
+  distill_weight: 0.5
+  drop_path: 0.0
+  ema_decay: 0.999
+  epoch_offset: 27
+  head_epochs: 0
+  head_lr: 0.001
+  optimizer: AdamW
+  patience: 40
+  single_loss_weight: 0.5
+  specialized_epochs: 40
+  unfreeze_last_cells: 8
+  weight_decay: 0.0005

@@ -109,7 +109,11 @@ def main():
             yaml.safe_dump(config, stream)
         with (output / "identity.yaml").open("x", encoding="utf-8") as stream:
             yaml.safe_dump(identity, stream)
-    fit(model, train, dev, config, output, identity, resume=args.resume)
+    teacher = None
+    if settings.get("distill_weight"):
+        from thriftnas.models.robust_net import initialize
+        teacher = initialize().backbone.cuda().requires_grad_(False)
+    fit(model, train, dev, config, output, identity, resume=args.resume, teacher=teacher)
 
 
 if __name__ == "__main__":

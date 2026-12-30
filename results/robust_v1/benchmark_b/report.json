@@ -1,0 +1,88 @@
+{
+  "checkpoint": "results/robust_v1/overlap_b_long/specialized.pt",
+  "sha256": "7e4bd0a963af98254a54463b7e2d9cf8090d235366df25a21d18173d4613481a",
+  "baseline_weights_sha256": "3dcde1057969e8100c9889cf14f943b1bf4a10713879880b2bfc4a44fa19f685",
+  "policies": {
+    "single": {
+      "threshold": 0.6,
+      "low": 0.0,
+      "band": 0.0,
+      "keep_top": true
+    },
+    "always": {
+      "threshold": 0.65,
+      "low": 0.0,
+      "band": 0.0,
+      "keep_top": true
+    },
+    "adaptive": {
+      "threshold": 0.6,
+      "low": 0.75,
+      "band": 0.05,
+      "keep_top": true
+    }
+  },
+  "results": {
+    "single": {
+      "blur": 0.885,
+      "blurred_pair": 0.115,
+      "clean": 0.93,
+      "solid": 0.315,
+      "transparent": 0.155,
+      "pair": 0.195,
+      "exact": 0.48,
+      "extra": 0.0325,
+      "clean_top1": 0.965,
+      "abstain": 0.0,
+      "retry_rate": 0.0,
+      "mean_ms": 84.17645599972457,
+      "median_ms": 82.78435000102036,
+      "p95_ms": 93.70145499997307,
+      "savings_vs_always": 0.6100347521406778
+    },
+    "always": {
+      "blur": 0.88,
+      "blurred_pair": 0.095,
+      "clean": 0.96,
+      "solid": 0.29,
+      "transparent": 0.145,
+      "pair": 0.17666666666666667,
+      "exact": 0.474,
+      "extra": 0.0225,
+      "clean_top1": 0.97,
+      "abstain": 0.0,
+      "retry_rate": 1.0,
+      "mean_ms": 215.85630120069254,
+      "median_ms": 213.20234998711385,
+      "p95_ms": 232.30572999455032,
+      "savings_vs_always": 0.0
+    },
+    "adaptive": {
+      "blur": 0.88,
+      "blurred_pair": 0.135,
+      "clean": 0.94,
+      "solid": 0.325,
+      "transparent": 0.16,
+      "pair": 0.20666666666666667,
+      "exact": 0.488,
+      "extra": 0.0375,
+      "clean_top1": 0.97,
+      "abstain": 0.0,
+      "retry_rate": 0.21,
+      "mean_ms": 112.62199239968322,
+      "median_ms": 84.43054999224842,
+      "p95_ms": 218.11459495511372,
+      "savings_vs_always": 0.47825478444118785
+    }
+  },
+  "default": "single",
+  "original_clean_top1": 0.98,
+  "timed": 500,
+  "meets_guardrails": {
+    "single": true,
+    "always": true,
+    "adaptive": true
+  },
+  "calibration_count": 4000,
+  "comparison_count": 1000
+}
